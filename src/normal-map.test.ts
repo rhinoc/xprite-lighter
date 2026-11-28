@@ -298,5 +298,39 @@ describe("painted light estimate cache", () => {
       generator.generate().data,
       generator.generate({ paintedLightAngle: estimate.angle }).data,
     );
+    // Circular azimuth wrapping: negative and >= 360 angles wrap modulo 360 instead of clamping
+    assert.deepEqual(
+      generator.generate({ paintedLightAngle: -45 }).data,
+      generator.generate({ paintedLightAngle: 315 }).data,
+    );
+    assert.deepEqual(
+      generator.generate({ paintedLightAngle: 360 }).data,
+      generator.generate({ paintedLightAngle: 0 }).data,
+    );
+    assert.deepEqual(
+      generator.generate({ paintedLightAngle: 450 }).data,
+      generator.generate({ paintedLightAngle: 90 }).data,
+    );
+
+    // Opt-in `includeContinuousDirections` preserves identical default output while exposing smooth pre-quantization normals
+    const defaultGeom = generator.generateGeometry({ paintedLightAngle: 135 });
+    assert.equal(defaultGeom.continuousDirections, undefined);
+    const contGeom = generator.generateGeometry({
+      paintedLightAngle: 135,
+      includeContinuousDirections: true,
+    });
+    assert.deepEqual(contGeom.normalMap.data, defaultGeom.normalMap.data);
+    assert.deepEqual(contGeom.directions, defaultGeom.directions);
+    assert.ok(contGeom.continuousDirections instanceof Float32Array);
+    assert.equal(contGeom.continuousDirections!.length, size * size * 3);
+    // Upper pixel should point upward (+Y) with unit length
+    const topIdx = (4 * size + 12) * 3;
+    const len = Math.hypot(
+      contGeom.continuousDirections![topIdx],
+      contGeom.continuousDirections![topIdx + 1],
+      contGeom.continuousDirections![topIdx + 2],
+    );
+    assert.ok(Math.abs(len - 1) < 1e-4);
+    assert.ok(contGeom.continuousDirections![topIdx + 1] > 0.1);
   });
 });

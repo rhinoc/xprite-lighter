@@ -118,11 +118,36 @@ export function normalizeNormalMapOptions(input: Partial<NormalMapOptions>): Nor
   for (const key of Object.keys(NORMAL_MAP_LIMITS) as (keyof typeof NORMAL_MAP_LIMITS)[]) {
     const value = input[key];
     if (typeof value === "number" && Number.isFinite(value))
-      result[key] = Math.round(Math.max(0, Math.min(NORMAL_MAP_LIMITS[key], value)));
+      result[key] =
+        key === "paintedLightAngle"
+          ? ((Math.round(value) % 360) + 360) % 360
+          : Math.round(Math.max(0, Math.min(NORMAL_MAP_LIMITS[key], value)));
   }
   for (const key of ["mergeOutlines", "invertY"] as const)
     if (typeof input[key] === "boolean") result[key] = input[key];
   return result;
+}
+
+export interface GenerateGeometryOptions extends Partial<NormalMapOptions> {
+  /**
+   * When true, also include the pre-quantization continuous unit Float32 normals
+   * (`continuousDirections`) before per-cluster averaging and 8-azimuth facet quantization.
+   * Does not modify `normalMap` or `directions`. Default false.
+   */
+  readonly includeContinuousDirections?: boolean;
+}
+
+export interface NormalMapGeometry {
+  readonly normalMap: PixelBuffer;
+  readonly directions: Float32Array;
+  /** Pre-quantization continuous unit Float32 normals (present only when `includeContinuousDirections: true`). */
+  readonly continuousDirections?: Float32Array;
+  readonly heightField: Float32Array;
+  readonly silhouetteDistance: Float32Array;
+  readonly thinOutline: Uint8Array;
+  readonly lightSignal: Float32Array;
+  readonly paintedLight: PaintedLightEstimate | null;
+  readonly segmented: ReturnType<typeof segmentLightingMapSource>;
 }
 
 /** Cache source segmentation, silhouette distance and geometry between parameter edits. */
@@ -133,9 +158,11 @@ export function createNormalMapGenerator(
   setShading(source: PixelBuffer | null): void;
   suggestPaintedLightAngle(): number | null;
   generate(input?: Partial<NormalMapOptions>): PixelBuffer;
+  generateGeometry(input?: GenerateGeometryOptions): NormalMapGeometry;
 } {
+  const segmented = segmentLightingMapSource(albedo, LightingMapRegionMode.Perceptual);
   const { w, h, N, a, fg, lum, labels, lo, hi, adjacent, queue, clusters, foregroundArea } =
-    segmentLightingMapSource(albedo, LightingMapRegionMode.Perceptual);
+    segmented;
   const spriteScale = Math.min(
     FACET_MAX_SPRITE_SCALE,
     Math.sqrt(foregroundArea) / FACET_REFERENCE_SIDE,
@@ -177,6 +204,7 @@ export function createNormalMapGenerator(
   let cachedField: Float32Array | null = null;
   let cachedKey = "";
   let cachedDirections: Float32Array | null = null;
+  let cachedContinuousDirections: Float32Array | null = null;
   let shadingSource: PixelBuffer | undefined;
   let lightSignal: Float32Array | undefined;
   let paintedEstimate: PaintedLightEstimate | null | undefined;
@@ -195,46 +223,45 @@ export function createNormalMapGenerator(
     lightSignal = undefined;
     paintedEstimate = undefined;
     cachedKey = "";
+    cachedContinuousDirections = null;
   };
   if (shading) setShading(shading);
-  return {
-    setShading,
-    suggestPaintedLightAngle() {
-      return estimatePainted()?.angle ?? null;
-    },
-    generate(input: Partial<NormalMapOptions> = {}): PixelBuffer {
-      const options = normalizeNormalMapOptions(input);
-      const experimental = (input as { experimental?: {
-        edgeGroove?: number;
-        bevelPow?: number;
-        midLum?: boolean;
-        oklab?: boolean;
-        chamferDistance?: boolean;
-        maskedBlur?: boolean;
-      } }).experimental ?? {};
-      let influence = options.paintedLightInfluence / PERCENT;
-      let angleDeg = options.paintedLightAngle;
-      if (influence > 0 && input.paintedLightAngle === undefined) {
-        const estimate = estimatePainted();
-        if (estimate) {
-          angleDeg = estimate.angle;
-          influence *= Math.min(
-            1,
-            Math.max(0, (estimate.fit - ESTIMATE_FADE_LOW) / (ESTIMATE_FADE_HIGH - ESTIMATE_FADE_LOW)),
-          );
-        } else influence = 0;
-      }
-      const key = JSON.stringify([
-        options.preset,
-        options.shapeStrength,
-        options.smoothing,
-        options.facets,
-        options.mergeOutlines,
-        influence,
-        influence ? angleDeg : 0,
-      ]);
-      let directions = cachedDirections;
-      if (!directions || cachedKey !== key) {
+  const generateInternal = (
+    input: Partial<NormalMapOptions> = {},
+    includeContinuous = false,
+  ): PixelBuffer => {
+    const options = normalizeNormalMapOptions(input);
+    const experimental = (input as { experimental?: {
+      edgeGroove?: number;
+      bevelPow?: number;
+      midLum?: boolean;
+      oklab?: boolean;
+      chamferDistance?: boolean;
+      maskedBlur?: boolean;
+    } }).experimental ?? {};
+    let influence = options.paintedLightInfluence / PERCENT;
+    let angleDeg = options.paintedLightAngle;
+    if (influence > 0 && input.paintedLightAngle === undefined) {
+      const estimate = estimatePainted();
+      if (estimate) {
+        angleDeg = estimate.angle;
+        influence *= Math.min(
+          1,
+          Math.max(0, (estimate.fit - ESTIMATE_FADE_LOW) / (ESTIMATE_FADE_HIGH - ESTIMATE_FADE_LOW)),
+        );
+      } else influence = 0;
+    }
+    const key = JSON.stringify([
+      options.preset,
+      options.shapeStrength,
+      options.smoothing,
+      options.facets,
+      options.mergeOutlines,
+      influence,
+      influence ? angleDeg : 0,
+    ]);
+    let directions = cachedDirections;
+    if (!directions || cachedKey !== key || (includeContinuous && !cachedContinuousDirections)) {
         const preset = options.preset;
         const profile = HEIGHT_PROFILES[preset];
         const scale = options.shapeStrength / PERCENT;
@@ -342,6 +369,7 @@ export function createNormalMapGenerator(
           return unit([-dx * scale + lightX * tilt, dy * scale + lightY * tilt, 1]);
         };
         for (let i = 0; i < N; i++) if (fg[i]) dirs.set(normalAt(i), i * 3);
+        cachedContinuousDirections = includeContinuous ? dirs.slice() : null;
         const facetStrength = options.facets / PERCENT;
         // Size eligibility by the occupied footprint, then size each candidate by its own region.
         const minFacetArea = Math.max(
@@ -483,6 +511,35 @@ export function createNormalMapGenerator(
         output[at + 3] = a[at + 3];
       }
       return { width: w, height: h, data: output };
+  };
+  return {
+    setShading,
+    suggestPaintedLightAngle() {
+      return estimatePainted()?.angle ?? null;
+    },
+    generate(input: Partial<NormalMapOptions> = {}): PixelBuffer {
+      return generateInternal(input, false);
+    },
+    generateGeometry(input: GenerateGeometryOptions = {}): NormalMapGeometry {
+      const includeContinuous = Boolean(input.includeContinuousDirections);
+      const normalMap = generateInternal(input, includeContinuous);
+      lightSignal ??=
+        foregroundArea > 0
+          ? paintedLightSignal(w, h, fg, foregroundArea, lum, shadingSource)
+          : new Float32Array(N);
+      return {
+        normalMap,
+        directions: cachedDirections ?? new Float32Array(N * 3),
+        ...(includeContinuous
+          ? { continuousDirections: cachedContinuousDirections ?? new Float32Array(N * 3) }
+          : {}),
+        heightField: cachedField ?? new Float32Array(N),
+        silhouetteDistance: distance,
+        thinOutline: thin,
+        lightSignal,
+        paintedLight: estimatePainted() ?? null,
+        segmented,
+      };
     },
   };
 }
