@@ -259,9 +259,13 @@ export function createNormalMapGenerator(
       options.mergeOutlines,
       influence,
       influence ? angleDeg : 0,
+      experimental,
     ]);
     let directions = cachedDirections;
-    if (!directions || cachedKey !== key || (includeContinuous && !cachedContinuousDirections)) {
+    const needsDirections = !directions || cachedKey !== key;
+    const needsContinuousOnly =
+      !needsDirections && includeContinuous && !cachedContinuousDirections;
+    if (needsDirections || needsContinuousOnly) {
         const preset = options.preset;
         const profile = HEIGHT_PROFILES[preset];
         const scale = options.shapeStrength / PERCENT;
@@ -369,6 +373,9 @@ export function createNormalMapGenerator(
           return unit([-dx * scale + lightX * tilt, dy * scale + lightY * tilt, 1]);
         };
         for (let i = 0; i < N; i++) if (fg[i]) dirs.set(normalAt(i), i * 3);
+        if (needsContinuousOnly) {
+          cachedContinuousDirections = dirs;
+        } else {
         cachedContinuousDirections = includeContinuous ? dirs.slice() : null;
         const facetStrength = options.facets / PERCENT;
         // Size eligibility by the occupied footprint, then size each candidate by its own region.
@@ -494,16 +501,18 @@ export function createNormalMapGenerator(
 
         cachedKey = key;
         directions = cachedDirections = dirs;
+        }
       }
+      const activeDirections = directions!;
       const output = new Uint8ClampedArray(N * 4);
       const gain = options.normalStrength / PERCENT;
       const ySign = options.invertY ? -1 : 1;
       for (let i = 0; i < N; i++) {
         const vector = i * 3,
           at = i * 4;
-        const x = fg[i] ? directions[vector] * gain : 0;
-        const y = fg[i] ? directions[vector + 1] * gain : 0;
-        const z = fg[i] ? directions[vector + 2] : 1;
+        const x = fg[i] ? activeDirections[vector] * gain : 0;
+        const y = fg[i] ? activeDirections[vector + 1] * gain : 0;
+        const z = fg[i] ? activeDirections[vector + 2] : 1;
         const length = Math.sqrt(x * x + y * y + z * z) || 1;
         output[at] = Math.round((x / length + 1) * NORMAL_CHANNEL_SCALE);
         output[at + 1] = Math.round(((y / length) * ySign + 1) * NORMAL_CHANNEL_SCALE);
@@ -521,7 +530,7 @@ export function createNormalMapGenerator(
       return generateInternal(input, false);
     },
     generateGeometry(input: GenerateGeometryOptions = {}): NormalMapGeometry {
-      const includeContinuous = Boolean(input.includeContinuousDirections);
+      const includeContinuous = input.includeContinuousDirections === true;
       const normalMap = generateInternal(input, includeContinuous);
       lightSignal ??=
         foregroundArea > 0
