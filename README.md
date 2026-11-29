@@ -10,6 +10,8 @@ Hat Sprite (MIT), extended with Lab-aware clustering, sprite-scale-adaptive face
 estimation, and an invertY option. It is the normal-map engine of the
 [Xprite](https://xprite.cc) pixel editor.
 
+> **Live demo & write-up:** [3D Lighting on 2D Pixels](https://outtascope.com/writing/pixel-art-lighting/) | [Open Xprite Editor](https://xprite.cc) | [All Xprite projects](#xprite-ecosystem)
+
 ## Compared with other tools
 
 Same input, same light. "GT" on bench cases is the interpolated mesh normal;
@@ -139,7 +141,7 @@ can over-brighten.
    propagates into the thin ring; `invertY` optionally flips green.
 
 [`src/`](src) documents each stage. The editor side of this pipeline lives in
-[xprite-normal-maps](https://github.com/rhinoc/xprite-normal-maps) under
+[xprite](https://github.com/rhinoc/xprite) under
 `apps/editor/src/managers/normal-maps/` and `components/normal-maps/`.
 
 ## Benchmark
@@ -173,6 +175,17 @@ and the light-mask variant results.
 - `pnpm run bench` scores `generateNormalMap` against 64 mesh-GT cases (8 KayKit CC0 models ×
   2 views × 4 sizes) and the competitors above. Metrics: mean/median angular error, acc@11.25°,
   boundary AP, aligned recall, false edge, relit cel MAE.
+
+<!-- xprite-ecosystem:start -->
+## Xprite Ecosystem
+
+| Project | Description | Links |
+| :--- | :--- | :--- |
+| [Xprite](https://github.com/rhinoc/xprite) | Browser-based pixel art & animation editor | [Open Editor](https://xprite.cc) |
+| [@xprite/pixelate](https://github.com/rhinoc/xprite-pixelate) | Recover pixel grids from AI/upscaled art and pixelate images | [npm](https://www.npmjs.com/package/@xprite/pixelate), [Demo & Write-up](https://outtascope.com/writing/pixel-art-restoration/) ([Pixelation](https://outtascope.com/writing/image-to-pixel-art/)) |
+| **@xprite/lighter** *(this repo)* | Generate normal maps, light masks, and relighted renders for pixel art | [npm](https://www.npmjs.com/package/@xprite/lighter), [Demo & Write-up](https://outtascope.com/writing/pixel-art-lighting/) |
+| [@xprite/phase](https://github.com/rhinoc/xprite-phase) | 2.5D layered geometry, phase-field weathering, and particles for pixel art | [npm](https://www.npmjs.com/package/@xprite/phase), [Demo & Write-up](https://outtascope.com/writing/pixel-art-phase/) |
+<!-- xprite-ecosystem:end -->
 
 ## License
 
